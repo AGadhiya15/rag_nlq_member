@@ -1,0 +1,8 @@
+.venv/
+.venvs/
+__pycache__/
+*.pyc
+.DS_STORE
+.vscode/
+.env
+*.env
