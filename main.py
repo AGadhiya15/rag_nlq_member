@@ -115,7 +115,7 @@ def ingest_messages_once() -> Dict[str, Any]:
         name = _extract_name(m)
         date = _extract_date(m)
         text = _extract_text(m)
-        if not (name or text):  # skip empty
+        if not (name or text): 
             continue
 
         ids.append(mid)
@@ -125,7 +125,7 @@ def ingest_messages_once() -> Dict[str, Any]:
             {
                 "message_id": mid,
                 "member": name,
-                "date": date,      # vector_db will treat this as 'date'
+                "date": date,     
                 "text": text,
                 "source": _extract_source(m),
             }
@@ -170,10 +170,6 @@ def ask(
     top_k: int = Query(TOP_K_DEFAULT, ge=1, le=50),
     debug: int = Query(0, description="Return retrieved contexts if 1"),
 ):
-    """
-    GET /ask?q=... -> { "answer": "..." }
-    Uses member-aware retrieval if a name is detected. Adds debug to view contexts.
-    """
     try:
         qs = normalize_quotes((q or "").strip())
         if not qs:
@@ -181,18 +177,33 @@ def ask(
 
         q_vec = embed_texts([qs])[0]
 
-        # try filtered (member) first
         name = extract_member_from_question(qs)
         hits = store.search(q_vec, top_k=top_k, member=name) if name else store.search(q_vec, top_k=top_k)
         contexts = hits.get("contexts", [])
 
-        # fallback to unfiltered if empty
         if not contexts and name:
             hits = store.search(q_vec, top_k=top_k)
             contexts = hits.get("contexts", [])
 
         if not contexts:
-            return {"answer": "I don't know."}
+            if name:
+                return {
+                    "answer": f"I couldn’t find any information about {name} related to your question.",
+                    "details": (
+                        "It looks like there are no matching records for this member in the database. "
+                        "Please check the name spelling or try asking a more general question."
+                    ),
+                    "status": "no_data",
+                }
+            else:
+                return {
+                    "answer": "I couldn’t find any relevant information for your question.",
+                    "details": (
+                        "This may be because the data has not been ingested yet or the question is too specific. "
+                        "Try rephrasing your question or refresh the message index."
+                    ),
+                    "status": "no_data",
+                }
 
         context_block = "\n\n".join(f"- {c}" for c in contexts)
         user_prompt = (
@@ -213,8 +224,27 @@ def ask(
             ],
         )
         answer = (resp.choices[0].message.content or "").strip()
+
         if not answer or answer.lower().startswith("i don't know"):
-            answer = "I don't know."
+            if name:
+                out = {
+                    "answer": f"I couldn’t find any information about {name} related to your question.",
+                    "details": (
+                        "It looks like there are no matching records for this member in the database. "
+                        "Please check the name spelling or try asking a more general question."
+                    ),
+                    "status": "no_data",
+                }
+            else:
+                out = {
+                    "answer": "I couldn’t find any relevant information for your question.",
+                    "details": (
+                        "This may be because the data has not been ingested yet or the question is too specific. "
+                        "Try rephrasing your question or refresh the message index."
+                    ),
+                    "status": "no_data",
+                }
+            return out
 
         return {"answer": answer, "contexts": contexts} if debug else {"answer": answer}
 
